@@ -1,8 +1,27 @@
+<div align="center">
+
 # DevRelay
 
-Start work in one click. Pick a project, press **Launch**, and its editor, terminal and start command open together in the right folder.
+**Start work in one click.**
 
-DevRelay is a small, native Windows app. It is written in Blood and C++, with no Electron, no account and no telemetry.
+Pick a project, press **Launch**, and its editor, terminal and start command open together in the right folder.
+
+[Use it](#use-it) · [Why Blood](#why-blood) · [Your privacy](#the-glass-and-your-privacy) · [Build](#build)
+
+<img src="docs/color.png" alt="DevRelay as a light glass panel over a colourful window, showing a project with its apps, start command, Git branch and local servers" width="860">
+
+</div>
+
+DevRelay is a small, native launcher for Windows developers, made with [Blood](https://blood-lang.org) and C++. It has no Electron, no account and no telemetry, and the program is about 0.6 MB.
+
+- **One click to a working setup.** Editor, terminal, File Explorer and a command such as `npm run dev`, in any combination.
+- **Glass that fits your desktop.** It blurs what is behind it, takes on its colours and turns light or dark to match.
+- **The state of your project at a glance.** Git branch and changes, and the servers listening on your PC.
+- **Made for the keyboard.** Show it with a shortcut, type to search, press Enter to launch. Its controls are exposed to screen readers.
+
+| Over a dark window | The first time you open it |
+| --- | --- |
+| <img src="docs/dark.png" alt="DevRelay over a dark code editor" width="420"> | <img src="docs/welcome.png" alt="The welcome: add a project, pick what opens, press Launch" width="420"> |
 
 ## Use it
 
@@ -52,6 +71,21 @@ This checks, tests and builds `dist/DevRelay.exe`. Add `-Package` to make the zi
 
 prints what a project file would open, without opening it.
 
+## Why Blood
+
+[Blood](https://github.com/anomalyco/blood) is a new general-purpose language that compiles to native code. DevRelay is also an experiment in using it for a real desktop app. What was good about it here:
+
+- **Native and small.** Blood compiles ahead of time and has no garbage collector, so there is no runtime to install apart from one Microsoft DLL.
+- **Memory safety without lifetimes.** The compiler checks ownership, and there are no lifetime parameters to write.
+- **Failures are visible.** A function says how it can fail, and the caller has to deal with it. That suits code that reads files people may have edited by hand.
+- **JSON from a type.** The project file format is a typed record, and Blood generates the code that reads and writes it.
+- **Tools included.** Checking, testing, linting and building are one program, and tests sit beside the code.
+- **It works with C and C++.** Blood builds the C++ files itself and calls go both ways, so DevRelay can use Direct2D and other Windows features directly.
+
+Blood decides; C++ talks to Windows. The rules live in Blood: project files, search ranking, Git parsing, and the springs behind every animation. The window, drawing and system calls are C++, which is most of the code by line count.
+
+Blood is still early pre-alpha: its ownership checks have known gaps, and its Windows support is experimental. This project uses version 0.0.26.
+
 ## How it is made
 
 | Part | Does |
@@ -66,7 +100,7 @@ prints what a project file would open, without opening it.
 
 ## Known limits
 
-- Blood is pre-release, so a newer compiler may need changes here.
+- Blood changes quickly, so a newer compiler may need changes here.
 - The download is not code-signed, so Windows SmartScreen may warn about it.
 - It has been tried on one PC. Several monitors, high contrast and other display scales need more testing.
 - It does not start with Windows, and the shortcut cannot be changed yet.
