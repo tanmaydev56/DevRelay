@@ -1,0 +1,15 @@
+Package {
+    name: "devrelay"
+    version: "0.2.0"
+    entry: "devrelay.main"
+    src: "src"
+    ffi: Ffi {
+        symbols: ["relay_*"]
+        windows: Link {
+            c_sources: ["src/native/platform.cpp", "src/native/access.cpp", "src/native/glass.cpp", "src/native/window.cpp"]
+            c_flags: ["-std=c++20", "-O2"]
+            libs: ["user32", "gdi32", "shell32", "ole32", "oleaut32", "uuid", "advapi32", "imm32", "iphlpapi", "ws2_32", "dwmapi", "d3d11", "dxgi", "d2d1", "dwrite", "dcomp", "dxguid", "windowscodecs", "uiautomationcore"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

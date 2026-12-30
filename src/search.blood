@@ -1,0 +1,60 @@
+namespace devrelay
+
+priv fn boundary(b: u8) -> bool {
+    b == 32 || b == 45 || b == 95 || b == 46 || b == 47 || b == 92
+}
+
+/// Position of `q` in `s`, preferring one at the start of a word. `.None` when absent.
+priv fn best_find(s: [u8], q: [u8]) -> Option<(u64, bool)> {
+    let first: Option<u64> = .None
+    if q.len() > s.len() { return .None }
+    for i in 0..=(s.len() - q.len()) {
+        let same = true
+        for j in 0..q.len() {
+            if s[i + j] != q[j] {
+                same = false
+                break
+            }
+        }
+        if same {
+            if i == 0 || boundary(s[i - 1]) { return .Some((i, true)) }
+            if first.is_none() { first = .Some(i) }
+        }
+    }
+    match first {
+        .Some(i) => .Some((i, false)),
+        .None => .None,
+    }
+}
+
+/// Gaps between the letters of `q` when they appear in order in `s`.
+priv fn gaps(s: [u8], q: [u8]) -> Option<u64> {
+    let at: u64 = 0
+    let gap: u64 = 0
+    let open = false
+    for i in 0..s.len() {
+        if at == q.len() { break }
+        if s[i] == q[at] {
+            at = at + 1
+            open = true
+        } else if open {
+            gap = gap + 1
+        }
+    }
+    if at == q.len() { .Some(gap) } else { .None }
+}
+
+/// Ranks a workspace for a query. Text must already be lower case. -1 means no match.
+@export("relay_search_score")
+pub fn relay_search_score(name: [u8], root: [u8], query: [u8]) -> i32 {
+    if query.len() == 0 { return 0 }
+    if best_find(name, query) is .Some(hit) {
+        let base: i32 = if hit.0 == 0 { 1000 } else if hit.1 { 800 } else { 600 }
+        return base - std.num.min(hit.0, 99u64).to_i32()
+    }
+    if gaps(name, query) is .Some(g) {
+        return 400 - std.num.min(g, 199u64).to_i32()
+    }
+    if best_find(root, query) is .Some(_) { return 100 }
+    -1
+}

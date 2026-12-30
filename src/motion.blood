@@ -1,0 +1,23 @@
+namespace devrelay
+
+priv fn magnitude(x: f32) -> f32 { if x < 0.0 { 0.0 - x } else { x } }
+
+/// Moves a damped spring by `dt` seconds. Returns 1 while it is still moving.
+/// Fixed small steps keep it stable and identical at 60, 120 and 240 Hz.
+@export("relay_spring")
+pub fn relay_spring(mut pos: f32, mut vel: f32, target: f32, dt: f32, stiffness: f32, damping: f32) -> i32 {
+    let step: f32 = 0.002
+    let left = if dt > 0.05 { 0.05 } else { dt }
+    while left > 0.0 {
+        let h = if left < step { left } else { step }
+        vel = vel + ((target - pos) * stiffness - vel * damping) * h
+        pos = pos + vel * h
+        left = left - h
+    }
+    if magnitude(target - pos) < 0.0015 && magnitude(vel) < 0.02 {
+        pos = target
+        vel = 0.0
+        return 0
+    }
+    1
+}

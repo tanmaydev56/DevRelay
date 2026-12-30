@@ -1,0 +1,6 @@
+/.blood/
+/dist/
+/target/
+*.exe
+*.pdb
+*.user.json

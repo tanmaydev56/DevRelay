@@ -1,0 +1,104 @@
+namespace devrelay
+
+/// One saved project. `command` was added in 0.2 and defaults to empty, so 0.1 files still load.
+@derive(std.Json)
+struct Workspace {
+    name: str
+    root: str
+    editor: bool
+    terminal: bool
+    explorer: bool
+    command: str = ""
+}
+
+@derive(std.Json)
+struct Action {
+    kind: str
+    path: str
+    command: str = ""
+}
+
+@derive(std.Json)
+struct Plan {
+    workspace: str
+    actions: Vec<Action>
+}
+
+priv fn has_control(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) < 32 { return true }
+    }
+    false
+}
+
+fn valid(w: Workspace) -> bool {
+    if w.name.trim().is_empty() || w.root.trim().is_empty() { return false }
+    if w.name.len() > 640 || w.root.len() > 4096 || w.command.len() > 4096 { return false }
+    if has_control(w.name) || has_control(w.root) || has_control(w.command) { return false }
+    w.editor || w.terminal || w.explorer
+}
+
+fn plan(w: Workspace) -> Plan {
+    let actions: Vec<Action> = []
+    if w.editor {
+        actions.push(Action { kind: "editor", path: w.root.clone() })
+    }
+    if w.terminal {
+        actions.push(Action { kind: "terminal", path: w.root.clone(), command: w.command.trim() })
+    }
+    if w.explorer {
+        actions.push(Action { kind: "explorer", path: w.root.clone() })
+    }
+    Plan { workspace: w.name.clone(), actions: move actions }
+}
+
+fn action_mask(w: Workspace) -> u32 {
+    (if w.editor { 1u32 } else { 0u32 }) + (if w.terminal { 2u32 } else { 0u32 }) + (if w.explorer { 4u32 } else { 0u32 })
+}
+
+/// Copies `s` and a NUL into `out`. Returns the length, or -1 when it does not fit.
+fn copy_text(s: str, mut out: [u8]) -> i32 {
+    if s.len() >= out.len() { return -1 }
+    for i in 0..s.len() {
+        out[i] = s.byte(i)
+    }
+    out[s.len()] = 0
+    s.len().to_i32()
+}
+
+priv fn decode(json: [u8]) -> Option<Workspace> {
+    let raw = std.text.from_utf8_slice(json) ?? ""
+    let w = std.json.decode<Workspace>(raw) catch { _ => return .None }
+    if valid(w) { .Some(move w) } else { .None }
+}
+
+@export("relay_profile_encode")
+pub fn relay_profile_encode(name: [u8], root: [u8], command: [u8], mask: u32, mut out: [u8]) -> i32 {
+    if mask > 7 { return -1 }
+    let w = Workspace {
+        name: std.text.from_utf8_slice(name) ?? ""
+        root: std.text.from_utf8_slice(root) ?? ""
+        command: std.text.from_utf8_slice(command) ?? ""
+        editor: mask % 2 == 1
+        terminal: mask / 2 % 2 == 1
+        explorer: mask / 4 % 2 == 1
+    }
+    if !valid(w) { return -1 }
+    copy_text(std.json.encode(w), mut out)
+}
+
+/// Field 0 is the name, 1 the root, 2 the start command.
+@export("relay_profile_field")
+pub fn relay_profile_field(json: [u8], field: u32, mut out: [u8]) -> i32 {
+    let .Some(w) = decode(json) else { return -1 }
+    if field == 0 { return copy_text(w.name, mut out) }
+    if field == 1 { return copy_text(w.root, mut out) }
+    if field == 2 { return copy_text(w.command, mut out) }
+    -1
+}
+
+@export("relay_profile_actions")
+pub fn relay_profile_actions(json: [u8]) -> i32 {
+    let .Some(w) = decode(json) else { return -1 }
+    action_mask(w).to_i32()
+}

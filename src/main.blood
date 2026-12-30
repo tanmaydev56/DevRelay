@@ -1,0 +1,45 @@
+namespace devrelay
+
+/// The native window, tray and launcher. See src/native.
+extern service WindowsHost {
+    fn run() -> i32 = "relay_win_run"
+    fn open(folder: [u8]) -> i32 = "relay_win_open"
+    fn attach_console() -> i32 = "relay_win_attach_console"
+    fn self_test() -> i32 = "relay_win_self_test"
+}
+
+priv fn usage() -> str {
+    "Usage:\n  DevRelay                      open the panel\n  DevRelay <folder>             add a project folder and open the panel\n  DevRelay plan <profile.json>  print what a profile would launch\n"
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        provide { WindowsHost } {
+            let args = std.os.args()
+            if args.len() == 0 {
+                return if WindowsHost.run() == 0 { 0 } else { 1 }
+            }
+            if args.len() == 1 && !args[0].starts_with("-") {
+                return if WindowsHost.open(args[0]) == 0 { 0 } else { 1 }
+            }
+            let _ = WindowsHost.attach_console()
+            if args.len() == 1 && args[0] == "--self-test" {
+                let result = WindowsHost.self_test()
+                std.sys.Stdio.write_out("Windows integration self-test: ${result}\n")?
+                return if result == 0 { 0 } else { 1 }
+            }
+            if args.len() != 2 || args[0] != "plan" {
+                std.sys.Stdio.write_out(usage())?
+                return 2
+            }
+            let workspace = std.json.decode<Workspace>(std.sys.Fs.read_text(args[1])?)?
+            if !valid(workspace) {
+                std.sys.Stdio.write_out("Invalid workspace: name, root and at least one action required.\n")?
+                return 1
+            }
+            let json = std.json.encode(plan(workspace))
+            std.sys.Stdio.write_out("${json}\n")?
+            0
+        }
+    }
+}

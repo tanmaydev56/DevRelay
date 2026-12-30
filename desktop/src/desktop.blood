@@ -1,0 +1,79 @@
+namespace relaydesktop
+
+@derive(Copy, Eq) enum Msg { Frontend, Backend, ToggleEditor, ToggleTerminal, ToggleExplorer, Preview }
+@derive(Copy) struct State {
+    backend: bool = false
+    editor: bool = true
+    terminal: bool = true
+    explorer: bool = false
+    preview: bool = false
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let panel = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(16.0), radius: 12.0 })
+    let workspace = if s.backend { "Backend API" } else { "Frontend app" }
+    let editor = if s.editor { "Editor: on" } else { "Editor: off" }
+    let terminal = if s.terminal { "Terminal: on" } else { "Terminal: off" }
+    let explorer = if s.explorer { "Explorer: on" } else { "Explorer: off" }
+    v.col("relay", ui.Box { h: .Fill, gap: 16.0, style: root }) { mut v =>
+        v.text("title", "DEVRELAY", ui.StyleId.none())
+        v.text("tagline", "One project. Your entire setup.", ui.StyleId.none())
+        v.col("workspace", ui.Box { gap: 10.0, style: panel }) { mut v =>
+            v.text("label", "Workspace", ui.StyleId.none())
+            v.row("projects", ui.Box { gap: 8.0 }) { mut v =>
+                v.button("frontend", "Frontend", .Frontend)
+                v.button("backend", "Backend", .Backend)
+            }
+            v.text("selected", workspace, ui.StyleId.none())
+        }
+        v.col("actions", ui.Box { gap: 8.0, style: panel }) { mut v =>
+            v.text("label", "Launch actions", ui.StyleId.none())
+            v.button("editor", editor, .ToggleEditor)
+            v.button("terminal", terminal, .ToggleTerminal)
+            v.button("explorer", explorer, .ToggleExplorer)
+        }
+        v.button("preview", "Preview workspace", .Preview)
+        if s.preview {
+            if s.editor || s.terminal || s.explorer {
+                v.text("result", "Plan ready for ${workspace}. No apps launched in preview.", ui.StyleId.none())
+            } else {
+                v.text("result", "Select at least one launch action.", ui.StyleId.none())
+            }
+        } else {
+            v.text("status", "Prototype: choose actions to preview your workspace.", ui.StyleId.none())
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Frontend => {
+            s.backend = false
+            s.preview = false
+        }
+        .Backend => {
+            s.backend = true
+            s.preview = false
+        }
+        .ToggleEditor => {
+            s.editor = !s.editor
+            s.preview = false
+        }
+        .ToggleTerminal => {
+            s.terminal = !s.terminal
+            s.preview = false
+        }
+        .ToggleExplorer => {
+            s.explorer = !s.explorer
+            s.preview = false
+        }
+        .Preview => s.preview = true
+    }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } { ui.run("DevRelay", 540.0, 500.0, State {}, draw, on) }
+}

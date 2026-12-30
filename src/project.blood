@@ -1,0 +1,63 @@
+namespace devrelay
+
+/// Reads the number after `label` in a git branch header, e.g. "ahead 2".
+priv fn count_after(line: str, label: str) -> u32 {
+    let at = line.find(label) catch { std.NotFound => return 0 }
+    let n: u32 = 0
+    for i in (at + label.len())..line.len() {
+        let b = line.byte(i)
+        if b < 48 || b > 57 || n > 99999 { break }
+        n = n * 10 + (b - 48).to_u32()
+    }
+    n
+}
+
+/// Reads `git status --porcelain=v1 --branch`. Writes the branch name and returns the
+/// number of changed files, or -1 when the text is not a status.
+@export("relay_git_summary")
+pub fn relay_git_summary(status: [u8], mut branch: [u8], mut ahead: u32, mut behind: u32) -> i32 {
+    let text = std.text.from_utf8_lossy(status)
+    if !text.starts_with("## ") { return -1 }
+    let lines = text.lines()
+    let head = lines[0].replace("## ", "")
+    let name = head.replace("No commits yet on ", "")
+    if head.starts_with("HEAD (no branch)") { name = "detached HEAD" }
+    let track = name.find("...") ?? name.len()
+    ahead = count_after(head, "[ahead ")
+    behind = count_after(head, "behind ")
+    let short: str = name[0..track].clone()
+    if copy_text(short, mut branch) < 0 { return -1 }
+    let changed: i32 = 0
+    for line in lines {
+        if line.len() > 3 && !line.starts_with("## ") { changed = changed + 1 }
+    }
+    changed
+}
+
+/// Names a project from the marker files found in its folder.
+@export("relay_project_stack")
+pub fn relay_project_stack(markers: u32, mut out: [u8]) -> i32 {
+    let names: Vec<str> = ["Blood", "Rust", "Go", "TypeScript", "Node", "Python", ".NET", "Java", "PHP", "Ruby", "C/C++", "Docker"]
+    let rest = markers
+    for i in 0..names.len() {
+        if rest % 2 == 1 { return copy_text(names[i], mut out) }
+        rest = rest / 2
+    }
+    copy_text("", mut out)
+}
+
+/// Sorts listening programs: 0 not a developer server, 1 web server, 2 database or service.
+@export("relay_server_kind")
+pub fn relay_server_kind(process: [u8], port: u32) -> i32 {
+    let p = std.text.from_utf8_slice(process) ?? ""
+    let services: Vec<str> = ["postgres", "mysqld", "mariadbd", "mongod", "redis-server", "memurai", "sqlservr", "ollama", "rabbitmq", "erl"]
+    for s in services {
+        if p == "${s}.exe" { return 2 }
+    }
+    if port == 5432 || port == 3306 || port == 6379 || port == 27017 { return 2 }
+    let web: Vec<str> = ["node", "bun", "deno", "python", "pythonw", "py", "uvicorn", "ruby", "php", "java", "javaw", "dotnet", "go", "air", "hugo", "caddy", "nginx", "httpd", "workerd", "esbuild", "cargo", "iisexpress", "com.docker.backend", "wslrelay"]
+    for s in web {
+        if p == "${s}.exe" { return 1 }
+    }
+    0
+}

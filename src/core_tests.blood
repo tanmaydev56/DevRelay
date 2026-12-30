@@ -1,0 +1,86 @@
+namespace devrelay
+
+priv fn sample() -> Workspace {
+    Workspace { name: "Project", root: "C:\\code\\project", editor: true, terminal: true, explorer: false, command: "npm run dev" }
+}
+
+test "plan includes enabled actions in stable order" {
+    let p = plan(sample())
+    assert p.actions.len() == 2
+    assert p.actions[0].kind == "editor"
+    assert p.actions[1].kind == "terminal"
+    assert p.actions[0].path == "C:\\code\\project"
+    assert p.actions[0].command == ""
+    assert p.actions[1].command == "npm run dev"
+}
+
+test "incomplete or unsafe profiles are rejected" {
+    assert valid(sample())
+    assert !valid(Workspace { name: " ", ..sample() })
+    assert !valid(Workspace { root: "", ..sample() })
+    assert !valid(Workspace { command: "one\ntwo", ..sample() })
+    assert !valid(Workspace { editor: false, terminal: false, ..sample() })
+}
+
+test "profiles from 0.1 without a command still load" {
+    let old = "{\"name\":\"Old\",\"root\":\"C:\\\\My Projects\\\\App\",\"editor\":true,\"terminal\":false,\"explorer\":true}"
+    let out: Vec<u8> = Vec.filled(256, 0u8)
+    assert relay_profile_actions(old) == 5
+    assert relay_profile_field(old, 2, mut out) == 0
+    assert relay_profile_field(old, 1, mut out) == 18
+    assert relay_profile_actions("{broken") == -1
+}
+
+test "search ranks prefix, word, inside, letters, folder" {
+    let prefix = relay_search_score("api server", "c:\\x", "api")
+    let word = relay_search_score("billing api", "c:\\x", "api")
+    let inside = relay_search_score("rapid", "c:\\x", "api")
+    let letters = relay_search_score("a big plain idea", "c:\\x", "api")
+    let folder = relay_search_score("web", "c:\\api", "api")
+    assert prefix > word
+    assert word > inside
+    assert inside > letters
+    assert letters > folder
+    assert folder > 0
+    assert relay_search_score("web", "c:\\x", "api") == -1
+    assert relay_search_score("web", "c:\\x", "") == 0
+}
+
+test "springs settle on the target at any frame rate" {
+    for rate in [30.0f32, 60.0f32, 144.0f32, 240.0f32] {
+        let pos: f32 = 0.0
+        let vel: f32 = 0.0
+        let frames: u64 = 0
+        while relay_spring(mut pos, mut vel, 1.0, 1.0f32 / rate, 420.0, 34.0) == 1 {
+            frames = frames + 1
+            assert frames < 480
+        }
+        assert pos == 1.0
+        assert vel == 0.0
+    }
+}
+
+test "git status is summarised" {
+    let out: Vec<u8> = Vec.filled(128, 0u8)
+    let ahead: u32 = 9
+    let behind: u32 = 9
+    assert relay_git_summary("## main...origin/main [ahead 2, behind 13]\n M a.txt\n?? b.txt\n", mut out, mut ahead, mut behind) == 2
+    assert ahead == 2
+    assert behind == 13
+    assert out[0..4] == b"main"
+    assert out[4] == 0
+    assert relay_git_summary("## feat/x\n", mut out, mut ahead, mut behind) == 0
+    assert ahead == 0
+    assert relay_git_summary("## No commits yet on dev\n", mut out, mut ahead, mut behind) == 0
+    assert out[0..3] == b"dev"
+    assert relay_git_summary("fatal: not a git repository", mut out, mut ahead, mut behind) == -1
+}
+
+test "servers and stacks are recognised" {
+    assert relay_server_kind("node.exe", 3000) == 1
+    assert relay_server_kind("postgres.exe", 5433) == 2
+    assert relay_server_kind("svchost.exe", 135) == 0
+    let out: Vec<u8> = Vec.filled(32, 0u8)
+    assert relay_project_stack(24, mut out) == 10
+    assert relay_project_stack(0, mut out) == 0
+}

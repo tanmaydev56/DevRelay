@@ -1,0 +1,7 @@
+{
+  "name": "Example web app",
+  "root": "C:\\Projects\\web-app",
+  "editor": true,
+  "terminal": true,
+  "explorer": true
+}
