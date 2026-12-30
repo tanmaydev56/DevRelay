@@ -3,13 +3,14 @@ namespace devrelay
 /// The native window, tray and launcher. See src/native.
 extern service WindowsHost {
     fn run() -> i32 = "relay_win_run"
-    fn open(folder: [u8]) -> i32 = "relay_win_open"
+    fn open(target: [u8]) -> i32 = "relay_win_open"
+    fn background() -> i32 = "relay_win_background"
     fn attach_console() -> i32 = "relay_win_attach_console"
     fn self_test() -> i32 = "relay_win_self_test"
 }
 
 priv fn usage() -> str {
-    "Usage:\n  DevRelay                      open the panel\n  DevRelay <folder>             add a project folder and open the panel\n  DevRelay plan <profile.json>  print what a profile would launch\n"
+    "Usage:\n  DevRelay                      open the panel\n  DevRelay <folder>             add a project folder and open the panel\n  DevRelay <project name>       launch a project\n  DevRelay --background         start near the clock, without the panel\n  DevRelay plan <profile.json>  print what a profile would launch\n"
 }
 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -19,8 +20,14 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
             if args.len() == 0 {
                 return if WindowsHost.run() == 0 { 0 } else { 1 }
             }
-            if args.len() == 1 && !args[0].starts_with("-") {
-                return if WindowsHost.open(args[0]) == 0 { 0 } else { 1 }
+            if args.len() == 1 && args[0] == "--background" {
+                return if WindowsHost.background() == 0 { 0 } else { 1 }
+            }
+            if !args[0].starts_with("-") && args[0] != "plan" {
+                // A name or folder with spaces works without quotes.
+                let target = "${args[0]}"
+                for i in 1..args.len() { target = "${target} ${args[i]}" }
+                return if WindowsHost.open(target) == 0 { 0 } else { 1 }
             }
             let _ = WindowsHost.attach_console()
             if args.len() == 1 && args[0] == "--self-test" {

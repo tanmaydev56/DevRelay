@@ -84,3 +84,22 @@ test "servers and stacks are recognised" {
     assert relay_project_stack(24, mut out) == 10
     assert relay_project_stack(0, mut out) == 0
 }
+
+priv fn newer(address: str, current: str) -> bool {
+    let a = std.bytes.of_str(address)
+    let c = std.bytes.of_str(current)
+    newer_version_at(a.view_of(), c.view_of()) > 0
+}
+
+test "only a later full release counts as an update" {
+    let page = "https://github.com/a/b/releases/tag/"
+    assert newer("${page}v0.4.0", "0.3.0")
+    assert newer("${page}v0.3.10", "0.3.9")
+    assert newer("${page}v1.0.0", "0.9.9")
+    assert !newer("${page}v0.3.0", "0.3.0")
+    assert !newer("${page}v0.2.9", "0.3.0")
+    assert !newer("${page}v0.4.0-beta", "0.3.0")
+    assert !newer("${page}v0.4", "0.3.0")
+    assert !newer("https://github.com/a/b/releases", "0.3.0")
+    assert !newer("", "0.3.0")
+}

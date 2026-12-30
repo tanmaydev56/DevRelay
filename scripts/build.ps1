@@ -13,6 +13,8 @@ function Invoke-Blood([string[]]$Arguments) {
     & blood @Arguments
     if ($LASTEXITCODE -ne 0) { throw "Blood failed: $($Arguments -join ' ')" }
 }
+$version = [regex]::Match((Get-Content -Raw package.blood), 'version: "([^"]+)"').Groups[1].Value
+if ((Get-Content -Raw src\native\relay.h) -notmatch "DEVRELAY_VERSION `"$([regex]::Escape($version))`"") { throw 'relay.h and package.blood have different versions.' }
 Invoke-Blood @('check')
 Invoke-Blood @('test')
 New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -35,7 +37,6 @@ try {
 Write-Host "Built $exe"
 
 if ($Package) {
-    $version = [regex]::Match((Get-Content -Raw package.blood), 'version: "([^"]+)"').Groups[1].Value
     $stage = Join-Path $root "dist\DevRelay-$version-windows-x64"
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
     # Blood's runtime needs vcruntime140.dll. Microsoft allows shipping it beside a program.

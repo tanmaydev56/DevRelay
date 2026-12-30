@@ -27,12 +27,12 @@ enum Id : int {
     ID_NONE, ID_SEARCH, ID_NEW, ID_NAME, ID_FOLDER, ID_EDITOR, ID_TERMINAL, ID_EXPLORER, ID_COMMAND, ID_GIT, ID_SERVERS,
     ID_LAUNCH, ID_REMOVE, ID_MINIMIZE, ID_CLOSE, ID_UNDO, ID_EMPTY_NEW, ID_STATUS, ID_TIP, ID_WELCOME,
     ID_STEP, // and the two after it
-    ID_AFTER_STEPS = ID_STEP + 3,
+    ID_AFTER_STEPS = ID_STEP + 3, ID_GEAR, ID_DONE, ID_SET_STARTUP, ID_SET_KEY, ID_SET_HIDE, ID_SET_MENU, ID_SET_COMMAND, ID_SET_UPDATE, ID_UPDATE,
     ID_ROW = 1000, ID_SERVER = 1000000
 };
 enum Kind : int { K_HOVER, K_PRESS, K_ON, K_FOCUS, K_Y, K_ALPHA, K_MISC };
-enum Timer : UINT_PTR { T_CARET = 1, T_SAVE, T_TOAST, T_LOOK, T_TIP };
-enum Menu : UINT { M_OPEN = 1, M_EXIT };
+enum Timer : UINT_PTR { T_CARET = 1, T_SAVE, T_TOAST, T_LOOK, T_TIP, T_UPDATE };
+enum Menu : UINT { M_OPEN = 1, M_SETTINGS, M_EXIT };
 
 // ---- State ----
 
@@ -59,7 +59,12 @@ static P mouse, press_at;
 static float list_scroll, list_content, list_height;
 static std::map<int, Spring> springs;
 static float frame_dt = 1 / 60.f;
-static std::wstring hotkey_name, startup_folder;
+static std::wstring hotkey_name, startup_target; // The target is a folder, or "name\nfolder".
+static bool startup_quiet;
+static bool settings_open, recording, swallow_char; // Recording: the next keys become the shortcut.
+static bool hide_after = true, updates = true, asked_update, update_known; // asked: the user waits for the answer.
+static std::wstring new_version;
+static LinkState links[3];
 static UINT taskbar_created;
 static NOTIFYICONDATAW tray = {sizeof(tray)};
 static bool tray_added;
@@ -443,7 +448,19 @@ static void layout() {
     add(make(ID_NEW, Role::Button, INSET + 8, height - INSET - 50, SIDE - INSET - 16, ROW, L"Add project"));
 
     float x = SIDE + 28, w = width - x - 26;
-    if (Profile* p = current()) {
+    if (settings_open) {
+        add(make(ID_DONE, Role::Button, x + w - 100, 70, 100, 46, L"Done"));
+        float top = 134, rh = std::min(68.f, (height - 26 - top) / 6);
+        bool blocked = links[0] == LinkState::Blocked;
+        struct Row { int id; Role role; const wchar_t *name, *about; bool on; } rows[] = {
+            {ID_SET_STARTUP, Role::Toggle, L"Start with Windows", blocked ? L"Windows has turned this off. Click to open Startup apps." : L"Ready after every restart, without opening this window.", links[0] == LinkState::On},
+            {ID_SET_KEY, Role::Button, L"Shortcut", recording ? L"Press the new keys together. Esc cancels." : L"Shows or hides DevRelay from anywhere.", false},
+            {ID_SET_HIDE, Role::Toggle, L"Hide after launch", L"This window steps aside when your project opens.", hide_after},
+            {ID_SET_MENU, Role::Toggle, L"\u201cOpen in DevRelay\u201d on folders", L"Right-click a folder, then Show more options.", links[1] == LinkState::On},
+            {ID_SET_COMMAND, Role::Toggle, L"devrelay command", L"In a terminal, type devrelay and a project\u2019s name.", links[2] == LinkState::On},
+            {ID_SET_UPDATE, Role::Toggle, L"Check for updates", L"Asks GitHub once a day. Nothing is downloaded by itself.", updates}};
+        for (int i = 0; i < 6; i++) add(make(rows[i].id, rows[i].role, x, top + i * rh, w, rh, rows[i].name, rows[i].about)).on = rows[i].on;
+    } else if (Profile* p = current()) {
         float actions = 124 + 10 + 46;
         add(make(ID_NAME, Role::Edit, x - 8, 60, w - actions - 8, 44, L"Project name", title.text));
         float room = w - actions - 20 - (p->stack.empty() ? 0 : text_width(p->stack, 13, 600) + 14);
@@ -474,6 +491,8 @@ static void layout() {
         for (int i = 0; i < 3; i++) add(make(ID_STEP + i, Role::Text, x + i * (sw + 12), top + 98, sw, 116, STEPS[i][0], STEPS[i][1])).focusable = false;
         add(make(ID_EMPTY_NEW, Role::Button, x + w / 2 - 95, top + 240, 190, 46, L"Choose a folder"));
     }
+    if (!new_version.empty()) add(make(ID_UPDATE, Role::Button, x, 18, text_width(L"Update to " + new_version, 13, 600) + 50, 30, L"Update to " + new_version));
+    add(make(ID_GEAR, Role::Button, width - 26 - 102, 18, 30, 30, L"Settings"));
     add(make(ID_MINIMIZE, Role::Button, width - 26 - 66, 18, 30, 30, L"Minimize")).focusable = false;
     add(make(ID_CLOSE, Role::Button, width - 26 - 30, 18, 30, 30, L"Hide to tray")).focusable = false;
     if (toast.shown) {
@@ -731,6 +750,39 @@ static void paragraph(const std::wstring& text, F r, float size, Rgba c) {
     l->SetMaxHeight(r.bottom - r.top);
     dc->DrawTextLayout({r.left, r.top}, l.p, ink(c));
 }
+static void paint_settings() {
+    const Element &first = *ui_find(ID_SET_STARTUP), &last = *ui_find(ID_SET_UPDATE);
+    write(L"Settings", box(first.x, 62, 200, 60), 30, 650, pal.text);
+    write(L"Version " DEVRELAY_VERSION, box(first.x + text_width(L"Settings", 30, 650) + 14, 68, 160, 60), 12, 400, pal.soft);
+    paint_primary(*ui_find(ID_DONE), L"Done", 0);
+    pane({first.x, first.y, first.x + first.w, last.y + last.h}, 26, 0, true);
+    static const wchar_t glyphs[] = {0xE7E8, 0xE765, 0xE73F, 0xE8B7, 0xE756, 0xE895};
+    for (int i = 0; i < 6; i++) {
+        const Element& e = *ui_find(ID_SET_STARTUP + i);
+        Feel f = feel(e);
+        float cy = e.y + e.h / 2, right = e.x + e.w - 22;
+        fill(grow(box(e), -5), 21, fade(pal.fill, .55f * f.hover + .5f * f.press));
+        if (i) fill(box(e.x + 60, e.y, e.w - 82, 1), 0, fade(pal.fill, .9f));
+        icon(glyphs[i], e.x + 34, cy, 18, pal.text);
+        write(e.name, box(e.x + 62, cy - 20, e.w - 240, 20), 14, 600, pal.text);
+        write(e.value, box(e.x + 62, cy + 1, e.w - (e.id == ID_SET_KEY ? 240 : 140), 18), 12, 400, pal.soft);
+        if (e.id == ID_SET_KEY) {
+            std::wstring keys = recording ? L"Press keys\u2026" : hotkey_name.empty() ? L"Not set" : hotkey_name;
+            float tw = text_width(keys, 13, 600) + 28;
+            F r = box(right - tw, cy - 16, tw, 32);
+            fill(r, 16, fade(pal.fill, 1.2f));
+            if (recording) line(r, 16, pal.mark, 1.5f);
+            write(keys, r, 13, 600, pal.text, CENTER);
+        } else {
+            float on = spring(e.id, K_ON, e.on, 420, 28), t = std::clamp(on, 0.f, 1.f);
+            F r = box(right - 46, cy - 14, 46, 28);
+            fill(r, 14, mix(fade(pal.fill, 1.5f), pal.green, t));
+            if (pal.solid) line(r, 14, pal.text);
+            dot(r.left + 14 + 18 * on, cy, 11, pal.solid && !e.on ? pal.text : Rgba{1, 1, 1, 1});
+        }
+        ring(e, 24);
+    }
+}
 static void paint_empty() {
     const Element& t = *ui_find(ID_WELCOME);
     write(t.name, box(t.x, t.y, t.w, 40), 30, 650, pal.text, CENTER);
@@ -756,6 +808,8 @@ static std::wstring tip_text(int id) {
     case ID_LAUNCH: return L"Open everything that is turned on (Ctrl+Enter)";
     case ID_GIT: case ID_SERVERS: return L"Check again";
     case ID_MINIMIZE: return L"Minimize";
+    case ID_UPDATE: return L"Open the download page on GitHub";
+    case ID_GEAR: return L"Settings (Ctrl+comma)";
     case ID_CLOSE: return L"Hide. DevRelay stays ready near the clock.";
     case ID_NEW: return L"Choose a project folder (Ctrl+N)";
     }
@@ -810,13 +864,20 @@ static void paint_toast() {
     layer = 1;
 }
 static void paint_caption() {
-    for (int id : {ID_MINIMIZE, ID_CLOSE}) {
+    for (int id : {ID_GEAR, ID_MINIMIZE, ID_CLOSE}) {
         const Element& e = *ui_find(id);
         Feel f = feel(e);
         fill(f.r, 15, fade(pal.fill, .7f + f.hover));
-        icon(id == ID_CLOSE ? 0xE8BB : 0xE921, e.x + 15, e.y + 15, 9, mix(pal.soft, pal.text, f.hover));
+        icon(id == ID_CLOSE ? 0xE8BB : id == ID_GEAR ? 0xE713 : 0xE921, e.x + 15, e.y + 15, id == ID_GEAR ? 13.f : 9.f, mix(pal.soft, pal.text, f.hover));
+        ring(e, 15);
     }
-    if (!hotkey_name.empty()) write(L"Press " + hotkey_name + L" to show or hide", box(SIDE + 28, 18, 320, 30), 12, 400, pal.faint);
+    if (const Element* e = ui_find(ID_UPDATE)) {
+        Feel f = feel(*e);
+        fill(f.r, 15, fade(pal.disc, .9f + .1f * f.hover));
+        icon(0xE896, e->x + 18, e->y + 15, 12, pal.glyph);
+        write(e->name, box(e->x + 33, e->y, e->w - 36, e->h), 13, 600, pal.glyph);
+        ring(*e, 15);
+    } else if (!hotkey_name.empty()) write(L"Press " + hotkey_name + L" to show or hide", box(SIDE + 28, 18, 320, 30), 12, 400, pal.faint);
 }
 static bool closing;
 static void finish_hiding() {
@@ -865,7 +926,8 @@ static void frame() {
         rim_light(all, CORNER, .60f + .35f * day, 1.2f);
     }
     paint_sidebar();
-    if (Profile* p = current()) paint_detail(*p);
+    if (settings_open) paint_settings();
+    else if (Profile* p = current()) paint_detail(*p);
     else paint_empty();
     layer = 1;
     paint_caption();
@@ -887,6 +949,76 @@ static void say(const std::wstring& s, bool undo = false) {
     access_announce(window, s);
     touch();
 }
+// ---- Shortcut ----
+
+struct Shortcut { UINT mods, key; };
+static Shortcut shortcut;
+static std::wstring shortcut_text(Shortcut k) {
+    std::wstring s;
+    if (k.mods & MOD_WIN) s += L"Win+";
+    if (k.mods & MOD_CONTROL) s += L"Ctrl+";
+    if (k.mods & MOD_ALT) s += L"Alt+";
+    if (k.mods & MOD_SHIFT) s += L"Shift+";
+    if (k.key == VK_SPACE) return s + L"Space";
+    if ((k.key >= '0' && k.key <= '9') || (k.key >= 'A' && k.key <= 'Z')) return s + (wchar_t)k.key;
+    wchar_t name[40] = L"";
+    UINT scan = MapVirtualKeyW(k.key, MAPVK_VK_TO_VSC_EX);
+    GetKeyNameTextW((scan & 0xFF) << 16 | (scan & 0xFF00 ? 1 << 24 : 0), name, ARRAYSIZE(name));
+    return s + (*name ? name : (L"Key " + std::to_wstring(k.key)).c_str());
+}
+static bool use_shortcut(Shortcut k) {
+    UnregisterHotKey(window, 1);
+    if (!RegisterHotKey(window, 1, k.mods | MOD_NOREPEAT, k.key)) return false;
+    shortcut = k;
+    hotkey_name = shortcut_text(k);
+    return true;
+}
+static void tray_tip() {
+    std::wstring tip = L"DevRelay" + (hotkey_name.empty() ? L"" : L" (" + hotkey_name + L")");
+    wcsncpy_s(tray.szTip, tip.c_str(), _TRUNCATE);
+}
+// The user's own shortcut, or the first of these that no other app has taken.
+static void take_hotkey() {
+    Shortcut own = {(UINT)option_read(L"shortcut-modifiers", 0), (UINT)option_read(L"shortcut-key", 0)};
+    if (own.key && use_shortcut(own)) return;
+    for (Shortcut k : {Shortcut{MOD_CONTROL | MOD_ALT, VK_SPACE}, Shortcut{MOD_CONTROL | MOD_ALT, 'R'}, Shortcut{MOD_CONTROL | MOD_SHIFT, VK_SPACE}})
+        if (use_shortcut(k)) return;
+}
+static void stop_recording() {
+    if (!recording) return;
+    recording = false;
+    if (shortcut.key) use_shortcut(shortcut);
+    else take_hotkey();
+    touch();
+}
+static void record_key(UINT key) {
+    if (key == VK_ESCAPE) { stop_recording(); return; }
+    for (UINT k : {VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN, VK_CAPITAL, VK_NUMLOCK, VK_PROCESSKEY}) if (key == k) return;
+    auto down = [](int k) { return GetKeyState(k) < 0; };
+    Shortcut k = {(down(VK_CONTROL) ? MOD_CONTROL : 0u) | (down(VK_MENU) ? MOD_ALT : 0u) | (down(VK_SHIFT) ? MOD_SHIFT : 0u) | (down(VK_LWIN) || down(VK_RWIN) ? MOD_WIN : 0u), key};
+    swallow_char = true;
+    // Ctrl+C and the like would stop working in every other app.
+    bool safe = k.mods & (MOD_ALT | MOD_WIN) || (k.mods & MOD_CONTROL && k.mods & MOD_SHIFT);
+    if (!safe || (key == VK_F4 && k.mods & MOD_ALT) || key == VK_TAB) { say(L"Include Alt, Win or Ctrl+Shift, such as Ctrl+Alt+D."); return; }
+    Shortcut old = shortcut;
+    if (!use_shortcut(k)) { shortcut = old; say(L"Another app already uses " + shortcut_text(k) + L". Try different keys."); return; }
+    recording = false;
+    tray_tip();
+    if (tray_added) Shell_NotifyIconW(NIM_MODIFY, &tray);
+    bool saved = option_write(L"shortcut-modifiers", (int)k.mods) && option_write(L"shortcut-key", (int)k.key);
+    say(saved ? L"The shortcut is now " + hotkey_name + L"." : L"Could not save the shortcut.");
+}
+static void read_links() { for (int i = 0; i < 3; i++) links[i] = link_state((Link)i); }
+static void open_settings(bool open) {
+    if (open == settings_open) return;
+    stop_recording();
+    if (open) read_links();
+    settings_open = open;
+    if (open || !ui_find(focused)) ui_set_focus(open ? ID_SET_STARTUP : ID_SEARCH);
+    touch();
+    access_layout_changed(window);
+}
+
 static void refilter() {
     struct Ranked { int uid, score; };
     std::vector<Ranked> hits;
@@ -945,6 +1077,7 @@ static void reveal(int uid) {
 }
 static void select(int uid) {
     flush(true);
+    open_settings(false);
     if (uid == selected && current()) return;
     selected = uid;
     Profile* p = current();
@@ -1042,22 +1175,31 @@ static void remove_current() {
     say(L"Removed " + gone.name + L". Its files are untouched.", true);
     removed = gone;
 }
+static void hide();
+static void show();
 static void launch() {
     flush(true);
     Profile* p = current();
     if (!p) return;
     inspect_folder(*p);
-    if (!p->exists) { say(L"Folder not found. Choose it again."); return; }
+    if (!p->exists) { if (!visible) show(); say(L"Folder not found. Choose it again."); return; }
     spring_from(ID_LAUNCH, K_MISC, 0);
     AllowSetForegroundWindow(ASFW_ANY);
     LaunchResult r = launch_profile(*p, window);
     store_touch(*p);
     std::wstring s = r.opened ? L"Opened " + p->name + L"." : L"Nothing could be opened.";
     if (r.failed && p->mask & OPEN_EDITOR) s += L" No code editor was found.";
+    if (r.opened && !r.failed && (hide_after || !visible)) {
+        access_announce(window, s);
+        hide();
+        return;
+    }
+    if (!visible) show();
     say(s);
 }
 static void hide() {
     if (!visible || closing) return;
+    stop_recording();
     flush(true);
     hover = pressed = 0;
     if (tray_added && store_first(L"hide-hint-shown")) {
@@ -1108,6 +1250,45 @@ static void show() {
     refresh_servers();
     look_soon(300);
 }
+// What the devrelay command, the folder menu or a second DevRelay.exe asked for.
+static void check_update(bool asked) {
+    static ULONGLONG last;
+    if (!asked && (!updates || (update_known && GetTickCount64() - last < 24ull * 3600 * 1000))) return;
+    last = GetTickCount64();
+    asked_update = asked;
+    update_start(window);
+}
+static void open_target(const std::wstring& target) {
+    size_t cut = target.find(L'\n');
+    if (target.empty() || cut == std::wstring::npos) {
+        show();
+        open_settings(false);
+        if (!target.empty()) add_folder(target);
+        return;
+    }
+    std::wstring name = trimmed(target.substr(0, cut)), folder = target.substr(cut + 1), q = lower(name);
+    int found = 0, count = 0;
+    for (const Profile& p : profiles) {
+        if (lower(p.name) == q) { found = p.uid; count = 1; break; }
+        if (search_score(p, q) > 400) { found = p.uid; count++; } // The words appear in the name.
+    }
+    if (count == 1) { select(found); launch(); return; }
+    show();
+    if (!count && local_folder(folder)) { add_folder(folder); return; }
+    ui_set_text(ID_SEARCH, name);
+    say(count ? L"Several projects match. Choose one and press Enter." : L"No project is called \u201c" + name + L"\u201d.");
+}
+static void toggle_link(int id, Link k) {
+    int i = (int)k;
+    read_links();
+    if (links[i] == LinkState::Blocked) { ShellExecuteW(window, L"open", L"ms-settings:startupapps", nullptr, nullptr, SW_SHOWNORMAL); touch(); return; }
+    bool on = links[i] != LinkState::On, ok = link_set(k, on);
+    read_links();
+    access_toggled(window, id, links[i] == LinkState::On);
+    touch();
+    if (!ok) say(L"Windows did not allow this change.");
+    else if (on && k == Link::Command) say(L"Open a terminal and type: devrelay");
+}
 static void activate(int id) {
     const Element* e = ui_find(id);
     if (!e) return;
@@ -1152,6 +1333,33 @@ static void activate(int id) {
         touch();
         break;
     }
+    case ID_GEAR: open_settings(!settings_open); break;
+    case ID_DONE: open_settings(false); break;
+    case ID_SET_STARTUP: toggle_link(id, Link::Startup); break;
+    case ID_SET_MENU: toggle_link(id, Link::FolderMenu); break;
+    case ID_SET_COMMAND: toggle_link(id, Link::Command); break;
+    case ID_SET_HIDE:
+        if (!option_write(L"hide-after-launch", !hide_after)) { say(L"Could not save. Check access to the profile folder."); break; }
+        hide_after = !hide_after;
+        access_toggled(window, id, hide_after);
+        touch();
+        break;
+    case ID_UPDATE: ShellExecuteW(window, L"open", DEVRELAY_RELEASES, nullptr, nullptr, SW_SHOWNORMAL); break;
+    case ID_SET_UPDATE:
+        if (!option_write(L"check-updates", !updates)) { say(L"Could not save. Check access to the profile folder."); break; }
+        updates = !updates;
+        if (updates) check_update(true);
+        else new_version.clear();
+        access_toggled(window, id, updates);
+        touch();
+        break;
+    case ID_SET_KEY:
+        if (recording) { stop_recording(); break; }
+        recording = true;
+        UnregisterHotKey(window, 1); // So the present keys can be pressed too.
+        ui_set_focus(id);
+        touch();
+        break;
     case ID_GIT: refresh_git(); break;
     case ID_SERVERS: refresh_servers(); break;
     case ID_LAUNCH: launch(); break;
@@ -1251,6 +1459,7 @@ static bool edit_key(Field& f, WPARAM key, bool ctrl, bool shift) {
 static void key_down(WPARAM key) {
     bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0, alt = GetKeyState(VK_MENU) < 0;
     if (alt) return;
+    if (ctrl && key == VK_OEM_COMMA) { open_settings(!settings_open); return; }
     Field* f = field(focused);
     if (f && edit_key(*f, key, ctrl, shift)) return;
     const Element* e = ui_find(focused);
@@ -1263,6 +1472,7 @@ static void key_down(WPARAM key) {
     case VK_UP: move_selection(-1); return;
     case VK_DOWN: move_selection(1); return;
     case VK_ESCAPE:
+        if (settings_open) { open_settings(false); return; }
         if (focused == ID_NAME || focused == ID_COMMAND) ui_set_focus(ID_SEARCH);
         else if (!search.text.empty()) ui_set_text(ID_SEARCH, L"");
         else hide();
@@ -1301,8 +1511,7 @@ static void add_tray() {
     tray.uCallbackMessage = WM_RELAY_TRAY;
     if (!tray.hIcon) tray.hIcon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     if (!tray.hIcon) tray.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    std::wstring tip = L"DevRelay" + (hotkey_name.empty() ? L"" : L" (" + hotkey_name + L")");
-    wcsncpy_s(tray.szTip, tip.c_str(), _TRUNCATE);
+    tray_tip();
     tray_added = Shell_NotifyIconW(NIM_ADD, &tray);
 }
 static void tray_menu() {
@@ -1310,6 +1519,7 @@ static void tray_menu() {
     GetCursorPos(&p);
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, M_OPEN, L"Open DevRelay");
+    AppendMenuW(menu, MF_STRING, M_SETTINGS, L"Settings");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, M_EXIT, L"Exit");
     SetMenuDefaultItem(menu, M_OPEN, FALSE);
@@ -1317,6 +1527,7 @@ static void tray_menu() {
     UINT pick = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, p.x, p.y, 0, window, nullptr);
     DestroyMenu(menu);
     if (pick == M_OPEN) show();
+    if (pick == M_SETTINGS) { show(); open_settings(true); }
     if (pick == M_EXIT) { flush(true); DestroyWindow(window); }
 }
 static P point(LPARAM l) { return {GET_X_LPARAM(l) / scale, GET_Y_LPARAM(l) / scale}; }
@@ -1377,14 +1588,15 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         access_focus_changed(h, focused);
         touch();
         return 0;
-    case WM_KILLFOCUS: KillTimer(h, T_CARET); flush(true); touch(); return 0;
-    case WM_ACTIVATE: if (LOWORD(w) && visible) { look_soon(60); refresh_servers(); refresh_git(); } break;
+    case WM_KILLFOCUS: stop_recording(); KillTimer(h, T_CARET); flush(true); touch(); return 0;
+    case WM_ACTIVATE: if (LOWORD(w) && visible) { if (settings_open) read_links(); look_soon(60); refresh_servers(); refresh_git(); } break;
     case WM_TIMER:
         if (w == T_CARET) { caret_on = !caret_on; if (field(focused)) dirty = true; }
         if (w == T_LOOK) {
             KillTimer(h, T_LOOK);
             if (visible && !closing && !IsIconic(h) && !pal.solid && !looking) { looking = true; look_start(h); }
         }
+        if (w == T_UPDATE) { SetTimer(h, T_UPDATE, 3600 * 1000, nullptr); check_update(false); }
         if (w == T_SAVE) flush();
         if (w == T_TIP) { KillTimer(h, T_TIP); tip_for = hover ? hover : focused; dirty = true; }
         if (w == T_TOAST) { KillTimer(h, T_TOAST); toast.shown = false; removed = {}; if (focused == ID_UNDO) ui_set_focus(ID_SEARCH); touch(); }
@@ -1415,6 +1627,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         KillTimer(h, T_TIP);
         pressed = hover = hit(mouse);
         focus_ring = false;
+        if (recording && pressed != ID_SET_KEY) stop_recording();
         SetCapture(h);
         const Element* e = ui_find(pressed);
         Field* f = field(pressed);
@@ -1450,9 +1663,12 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         touch();
         return 0;
     }
-    case WM_KEYDOWN: key_down(w); return 0;
-    case WM_SYSKEYDOWN: if (w == VK_F4) { hide(); return 0; } break;
+    case WM_KEYDOWN: if (recording) record_key((UINT)w); else key_down(w); return 0;
+    case WM_KEYUP: case WM_SYSKEYUP: swallow_char = false; if (m == WM_KEYUP || recording) return 0; break;
+    case WM_SYSCHAR: return 0; // No menu bar, so no beep either.
+    case WM_SYSKEYDOWN: if (recording) { record_key((UINT)w); return 0; } if (w == VK_F4) { hide(); return 0; } break;
     case WM_CHAR:
+        if (recording || swallow_char) return 0;
         if (w >= 32 && w != 127) {
             Field* f = field(focused);
             if (!f) {
@@ -1481,11 +1697,12 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         DragFinish(drop);
         return 0;
     }
-    case WM_COPYDATA: { // A second DevRelay.exe passes on the folder it was started with.
+    case WM_COPYDATA: { // A second DevRelay.exe passes on what it was started with.
         const COPYDATASTRUCT* c = (const COPYDATASTRUCT*)l;
-        show();
-        if (c && c->dwData == 1 && c->cbData && c->cbData <= 4096 && c->cbData % sizeof(wchar_t) == 0)
-            add_folder(std::wstring((const wchar_t*)c->lpData, c->cbData / sizeof(wchar_t)));
+        if (!c || c->dwData != 1 || c->cbData > 16384 || c->cbData % sizeof(wchar_t)) return FALSE;
+        std::wstring target((const wchar_t*)c->lpData, c->cbData / sizeof(wchar_t));
+        ReplyMessage(TRUE); // The other process need not wait for the apps to open.
+        open_target(target);
         return TRUE;
     }
     case WM_RELAY_LOOK: {
@@ -1493,6 +1710,16 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         looking = false;
         if (p && visible && !closing) take_picture(std::move(*p));
         delete p;
+        return 0;
+    }
+    case WM_RELAY_UPDATE: {
+        std::wstring* version = (std::wstring*)l;
+        update_known = w != 0; // Without an answer it tries again in an hour.
+        if (w && updates) new_version = *version;
+        if (asked_update && updates && visible) say(!w ? L"Could not reach GitHub." : new_version.empty() ? L"You have the latest version." : L"Version " + new_version + L" is available.");
+        asked_update = false;
+        delete version;
+        touch();
         return 0;
     }
     case WM_RELAY_ACTIVATE: activate((int)w); return 0;
@@ -1529,11 +1756,23 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     return DefWindowProcW(h, m, w, l);
 }
-static void take_hotkey() {
-    struct { UINT mods, key; const wchar_t* name; } keys[] = {
-        {MOD_CONTROL | MOD_ALT, VK_SPACE, L"Ctrl+Alt+Space"}, {MOD_CONTROL | MOD_SHIFT, VK_SPACE, L"Ctrl+Shift+Space"}, {MOD_CONTROL | MOD_ALT, 'R', L"Ctrl+Alt+R"}};
-    for (auto& k : keys)
-        if (RegisterHotKey(window, 1, k.mods | MOD_NOREPEAT, k.key)) { hotkey_name = k.name; return; }
+// Prepares effects and fonts, so the shortcut is quick the first time too. Uses an empty picture, not the screen.
+static void warm_up() {
+    if (motion) {
+        spring_from(ID_CLOSE, K_ALPHA, 0); // Nothing shows.
+        frame();
+        shadow_hide();
+    }
+    if (pal.solid || !dc) return;
+    Picture blank;
+    MONITORINFO mi = {sizeof(mi)};
+    GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mi);
+    blank.screen = mi.rcMonitor;
+    blank.w = std::max(1L, (blank.screen.right - blank.screen.left) / 4);
+    blank.h = std::max(1L, (blank.screen.bottom - blank.screen.top) / 4);
+    blank.px.assign((size_t)blank.w * blank.h, 0xFF808080u);
+    glass_make(dc.p, blank, window, bright, glass);
+    glass_free(glass);
 }
 extern "C" int32_t relay_win_run(void) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1545,13 +1784,14 @@ extern "C" int32_t relay_win_run(void) {
     std::wstring cls = L"DevRelayPanel" + (tag ? std::to_wstring(tag) : std::wstring());
     HANDLE mutex = CreateMutexW(nullptr, FALSE, (L"Local\\" + cls).c_str());
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (startup_quiet) return 0;
         HWND old = nullptr;
         for (int i = 0; i < 40 && !(old = FindWindowW(cls.c_str(), nullptr)); i++) Sleep(50);
         if (!old) return 1;
         DWORD pid;
         GetWindowThreadProcessId(old, &pid);
         AllowSetForegroundWindow(pid);
-        COPYDATASTRUCT c = {1, (DWORD)(startup_folder.size() * sizeof(wchar_t)), startup_folder.data()};
+        COPYDATASTRUCT c = {1, (DWORD)(startup_target.size() * sizeof(wchar_t)), startup_target.data()};
         DWORD_PTR answer;
         return SendMessageTimeoutW(old, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 5000, &answer) ? 0 : 1;
     }
@@ -1595,8 +1835,13 @@ extern "C" int32_t relay_win_run(void) {
     take_hotkey();
     add_tray();
     profiles = store_load();
-    show();
-    if (!startup_folder.empty()) add_folder(startup_folder);
+    if (!home[0]) links_refresh();
+    hide_after = option_read(L"hide-after-launch", 1) != 0;
+    updates = option_read(L"check-updates", 1) != 0;
+    SetTimer(window, T_UPDATE, 5000, nullptr); // Soon after each start, then once a day.
+    refilter();
+    if (!startup_quiet) open_target(startup_target);
+    else warm_up();
     MSG msg;
     for (bool run = true; run;) {
         while (run && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -1616,6 +1861,12 @@ extern "C" int32_t relay_win_run(void) {
     return 0;
 }
 extern "C" int32_t relay_win_open(const uint8_t* folder, size_t n) {
-    startup_folder = tidy_folder(wide((const char*)folder, (int)n));
+    std::wstring raw = wide((const char*)folder, (int)n), path = tidy_folder(raw);
+    bool is_path = raw == L"." || raw == L".." || raw.find_first_of(L"\\/:") != std::wstring::npos;
+    startup_target = is_path ? path : raw + L"\n" + path;
+    return relay_win_run();
+}
+extern "C" int32_t relay_win_background(void) {
+    startup_quiet = true;
     return relay_win_run();
 }

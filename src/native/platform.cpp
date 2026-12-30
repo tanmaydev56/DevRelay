@@ -1,5 +1,6 @@
 // Storage, app launching, git and port queries. No UI in here.
 #include "relay.h"
+#include <winhttp.h>
 #include <iphlpapi.h>
 #include <objbase.h>
 #include <shellapi.h>
@@ -171,6 +172,12 @@ bool store_first(const wchar_t* name) {
     CloseHandle(f);
     return true;
 }
+int option_read(const wchar_t* name, int fallback) {
+    return (int)GetPrivateProfileIntW(L"DevRelay", name, fallback, (home + L"\\settings.ini").c_str());
+}
+bool option_write(const wchar_t* name, int value) {
+    return WritePrivateProfileStringW(L"DevRelay", name, std::to_wstring(value).c_str(), (home + L"\\settings.ini").c_str());
+}
 void store_touch(const Profile& p) {
     HANDLE h = CreateFileW(p.file.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return;
@@ -286,6 +293,93 @@ std::wstring pick_folder(HWND owner) {
     }
     dialog->Release();
     return out;
+}
+
+// ---- Starting DevRelay from Windows ----
+
+static const wchar_t* RUN_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+static const wchar_t* RUN_APPROVED = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+static const wchar_t* MENU_KEYS[] = {L"Software\\Classes\\Directory\\shell\\DevRelay", L"Software\\Classes\\Directory\\Background\\shell\\DevRelay"};
+
+static std::wstring own_exe() {
+    wchar_t b[2048];
+    DWORD n = GetModuleFileNameW(nullptr, b, ARRAYSIZE(b));
+    return n && n < ARRAYSIZE(b) ? std::wstring(b, n) : std::wstring();
+}
+static std::wstring reg_text(const std::wstring& key, const wchar_t* name) {
+    wchar_t b[4096];
+    DWORD n = sizeof(b);
+    return RegGetValueW(HKEY_CURRENT_USER, key.c_str(), name, RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS ? b : L"";
+}
+static bool reg_write(const std::wstring& key, const wchar_t* name, const std::wstring& value) {
+    return RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), name, REG_SZ, value.c_str(), (DWORD)((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+}
+static std::wstring startup_line() { return L"\"" + own_exe() + L"\" --background"; }
+// "\." keeps the closing quote apart from the backslash of a drive root.
+static std::wstring menu_line(int i) { return L"\"" + own_exe() + (i ? L"\" \"%V\\.\"" : L"\" \"%1\\.\""); }
+
+// A small command file in the folder that Windows already has on PATH for this.
+static std::wstring command_file() { return env(L"LOCALAPPDATA") + L"\\Microsoft\\WindowsApps\\devrelay.cmd"; }
+static const char* COMMAND_MARK = "rem Made by DevRelay";
+static bool plain(const std::wstring& s) { return std::all_of(s.begin(), s.end(), [](wchar_t c) { return c < 128; }); }
+static std::string command_text() {
+    std::wstring exe = own_exe(), user = env(L"USERPROFILE"), prefix;
+    if (exe.empty()) return {};
+    // Command files are read in an old code page, so names with accents must not appear in them.
+    if (!plain(exe) && !user.empty() && lower(exe).rfind(lower(user) + L"\\", 0) == 0) { prefix = L"%USERPROFILE%"; exe.erase(0, user.size()); }
+    if (!plain(exe)) {
+        wchar_t b[2048];
+        DWORD n = GetShortPathNameW(own_exe().c_str(), b, ARRAYSIZE(b));
+        prefix.clear();
+        exe = n && n < ARRAYSIZE(b) ? b : L"";
+        if (exe.empty() || !plain(exe)) return {};
+    }
+    std::wstring safe;
+    for (wchar_t c : exe) { safe += c; if (c == L'%') safe += c; }
+    std::string q = "\"" + utf8(prefix + safe) + "\" %*\r\n";
+    return "@echo off\r\n" + std::string(COMMAND_MARK) + ". Turn it off in DevRelay's settings.\r\n"
+           "if \"%~1\"==\"--help\" goto wait\r\nif \"%~1\"==\"plan\" goto wait\r\nstart \"\" " + q + "exit /b\r\n:wait\r\n" + q;
+}
+LinkState link_state(Link k) {
+    if (k == Link::Startup) {
+        if (reg_text(RUN_KEY, L"DevRelay").empty()) return LinkState::Off;
+        BYTE b[64] = {};
+        DWORD n = sizeof(b);
+        bool set = RegGetValueW(HKEY_CURRENT_USER, RUN_APPROVED, L"DevRelay", RRF_RT_REG_BINARY, nullptr, b, &n) == ERROR_SUCCESS;
+        return set && n && b[0] & 1 ? LinkState::Blocked : LinkState::On;
+    }
+    if (k == Link::FolderMenu) return reg_text(std::wstring(MENU_KEYS[0]) + L"\\command", nullptr).empty() ? LinkState::Off : LinkState::On;
+    std::string have;
+    return read_file(command_file(), have) && have.find(COMMAND_MARK) != std::string::npos ? LinkState::On : LinkState::Off;
+}
+bool link_set(Link k, bool on) {
+    if (k == Link::Startup) {
+        if (on) return !own_exe().empty() && reg_write(RUN_KEY, L"DevRelay", startup_line());
+        LSTATUS e = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, L"DevRelay");
+        return e == ERROR_SUCCESS || e == ERROR_FILE_NOT_FOUND;
+    }
+    if (k == Link::FolderMenu) {
+        bool ok = !on || !own_exe().empty();
+        for (int i = 0; i < 2 && ok; i++) {
+            std::wstring key = MENU_KEYS[i];
+            if (on) ok = reg_write(key, nullptr, L"Open in DevRelay") && reg_write(key, L"Icon", own_exe()) && reg_write(key + L"\\command", nullptr, menu_line(i));
+            else { LSTATUS e = RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str()); ok = e == ERROR_SUCCESS || e == ERROR_FILE_NOT_FOUND; }
+        }
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        return ok;
+    }
+    std::wstring file = command_file();
+    bool ours = link_state(k) == LinkState::On;
+    if (!on) return !ours || DeleteFileW(file.c_str());
+    if (is_file(file) && !ours) return false; // Someone else's command.
+    std::string text = command_text();
+    return !text.empty() && lower(env(L"PATH")).find(L"\\microsoft\\windowsapps") != std::wstring::npos && write_file(file, text);
+}
+void links_refresh() {
+    std::string have;
+    if (link_state(Link::Startup) != LinkState::Off && reg_text(RUN_KEY, L"DevRelay") != startup_line()) link_set(Link::Startup, true);
+    if (link_state(Link::FolderMenu) == LinkState::On && reg_text(std::wstring(MENU_KEYS[0]) + L"\\command", nullptr) != menu_line(0)) link_set(Link::FolderMenu, true);
+    if (link_state(Link::Command) == LinkState::On && read_file(command_file(), have) && have != command_text()) link_set(Link::Command, true);
 }
 
 // ---- Git ----
@@ -422,6 +516,42 @@ void servers_start(HWND target) {
     HANDLE h = CreateThread(nullptr, 0, servers_worker, target, 0, nullptr);
     if (h) CloseHandle(h);
     else PostMessageW(target, WM_RELAY_SERVERS, 0, (LPARAM) new std::vector<Server>);
+}
+
+// ---- Updates ----
+
+// The "latest" address redirects to the newest release, whose address ends in its version.
+static DWORD WINAPI update_worker(void* arg) {
+    std::wstring url = env(L"DEVRELAY_UPDATE_URL"), found; // Set only by tests.
+    if (url.empty()) url = DEVRELAY_RELEASES;
+    bool answered = false;
+    wchar_t host[256] = L"", path[1024] = L"", address[2048] = L"";
+    URL_COMPONENTS u = {sizeof(u)};
+    u.lpszHostName = host; u.dwHostNameLength = ARRAYSIZE(host);
+    u.lpszUrlPath = path; u.dwUrlPathLength = ARRAYSIZE(path);
+    if (WinHttpCrackUrl(url.c_str(), 0, 0, &u)) {
+        HINTERNET s = WinHttpOpen(L"DevRelay", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+        HINTERNET c = s ? WinHttpConnect(s, host, u.nPort, 0) : nullptr;
+        HINTERNET r = c ? WinHttpOpenRequest(c, L"HEAD", path, nullptr, nullptr, nullptr, u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+        DWORD off = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES, n = sizeof(address);
+        if (r && WinHttpSetTimeouts(r, 8000, 8000, 8000, 8000) && WinHttpSetOption(r, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off)) &&
+            WinHttpSendRequest(r, nullptr, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr) &&
+            WinHttpQueryHeaders(r, WINHTTP_QUERY_LOCATION, nullptr, address, &n, nullptr)) {
+            answered = true;
+            std::string a = utf8(address), now = DEVRELAY_VERSION;
+            int at = relay_update_newer(bytes(a), a.size(), bytes(now), now.size());
+            if (at > 0) found = wide(a.c_str() + at);
+        }
+        for (HINTERNET h : {r, c, s}) if (h) WinHttpCloseHandle(h);
+    }
+    auto* answer = new std::wstring(found);
+    if (!PostMessageW((HWND)arg, WM_RELAY_UPDATE, answered, (LPARAM)answer)) delete answer;
+    return 0;
+}
+void update_start(HWND target) {
+    HANDLE h = CreateThread(nullptr, 0, update_worker, target, 0, nullptr);
+    if (h) CloseHandle(h);
+    else PostMessageW(target, WM_RELAY_UPDATE, 0, (LPARAM)new std::wstring());
 }
 
 // ---- Command line ----

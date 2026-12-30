@@ -16,6 +16,9 @@
 #include <string>
 #include <vector>
 
+#define DEVRELAY_VERSION "0.3.0" // The build checks that package.blood says the same.
+#define DEVRELAY_RELEASES L"https://github.com/tanmaydev56/DevRelay/releases/latest"
+
 // ---- Implemented in Blood ----
 extern "C" {
 int32_t relay_profile_encode(const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t, uint32_t, uint8_t*, size_t);
@@ -26,6 +29,7 @@ int32_t relay_spring(float*, float*, float, float, float, float);
 int32_t relay_git_summary(const uint8_t*, size_t, uint8_t*, size_t, uint32_t*, uint32_t*);
 int32_t relay_project_stack(uint32_t, uint8_t*, size_t);
 int32_t relay_server_kind(const uint8_t*, size_t, uint32_t);
+int32_t relay_update_newer(const uint8_t*, size_t, const uint8_t*, size_t);
 }
 
 enum : unsigned { OPEN_EDITOR = 1, OPEN_TERMINAL = 2, OPEN_EXPLORER = 4 };
@@ -34,6 +38,7 @@ enum : UINT {
     WM_RELAY_GIT,      // lParam: GitResult*
     WM_RELAY_SERVERS,  // lParam: std::vector<Server>*
     WM_RELAY_LOOK,     // lParam: Picture* (glass.h)
+    WM_RELAY_UPDATE,   // wParam: 1 if GitHub answered; lParam: std::wstring*, a newer version or empty
     WM_RELAY_ACTIVATE, // wParam: element id
 };
 
@@ -69,14 +74,23 @@ bool store_save(Profile&); // Assigns a file name to a new profile.
 bool store_remove(const Profile&);
 void store_touch(const Profile&);
 bool store_first(const wchar_t* name); // True only the first time, for hints that are shown once.
+int option_read(const wchar_t* name, int fallback); // Settings, kept in settings.ini beside the profiles.
+bool option_write(const wchar_t* name, int value);
 void inspect_folder(Profile&);
 int search_score(const Profile&, const std::wstring& lowered_query);
 const std::wstring& editor_name();
 struct LaunchResult { int opened = 0, failed = 0; };
 LaunchResult launch_profile(const Profile&, HWND owner);
 std::wstring pick_folder(HWND owner);
+// Places where Windows can start DevRelay. Each is off until the user turns it on, and only for this user.
+enum class Link { Startup, FolderMenu, Command };
+enum class LinkState { Off, On, Blocked }; // Blocked: turned off under Startup apps in Windows.
+LinkState link_state(Link);
+bool link_set(Link, bool on);
+void links_refresh(); // Points them at this exe, in case it was moved or updated.
 void git_start(HWND target, const Profile&, int revision);
 void servers_start(HWND target);
+void update_start(HWND target); // Asks GitHub for the latest release. Downloads nothing.
 
 // ---- window.cpp, used by access.cpp ----
 enum class Role { Button, Toggle, Edit, Row, Text };

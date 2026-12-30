@@ -23,6 +23,7 @@ DevRelay keeps your development setup one shortcut away. Built with [Blood](http
 - **Fast project search** — find saved workspaces by their name or path.
 - **Project context** — see the selected repository's Git branch and changes, and inspect local listening servers.
 - **Keyboard-first navigation** — summon DevRelay from anywhere, search, select, and launch without reaching for the mouse.
+- **Ready when you are** — optionally start with Windows, open projects from a terminal with `devrelay`, or right-click a folder.
 - **Accessible controls** — Windows UI Automation exposes controls to screen readers.
 - **Local-first** — project configurations stay on your PC.
 
@@ -49,6 +50,33 @@ No Electron installation or separate Blood compiler is required to run the packa
 
 Closing the window hides DevRelay in the system tray. Bring it back using its global shortcut or the tray icon. To quit completely, right-click the tray icon and select **Exit**.
 
+### Make it part of your day
+
+Open **Settings** with the gear or `Ctrl + ,`. Start with Windows, the folder menu and the command are off until you turn them on, and they apply only to your Windows account.
+
+| Setting | What it does |
+| --- | --- |
+| **Start with Windows** | DevRelay is ready in the system tray after every sign-in, without opening its window. |
+| **Shortcut** | Click it and press your own keys. |
+| **"Open in DevRelay" on folders** | Adds a command to the right-click menu of folders. On Windows 11 it is under **Show more options**. |
+| **devrelay command** | Lets you use DevRelay from PowerShell or Command Prompt, as shown below. |
+| **Hide after launch** | The window steps aside when your project opens. On by default. |
+| **Check for updates** | Shows an **Update** button when a new release is out. On by default. |
+
+```powershell
+devrelay storefront   # launch the project whose name matches
+devrelay .            # add or show the current folder
+devrelay              # show the window
+```
+
+If several projects match, DevRelay shows them and lets you choose.
+
+### Update or remove
+
+To update, choose **Exit** from the tray icon, replace the files with the new ones, and run `DevRelay.exe`. Your projects and settings stay. If you put it in a different folder, run it once and it corrects its startup, folder menu and command entries.
+
+Before you delete DevRelay, turn off **Start with Windows**, the folder menu and the command in Settings.
+
 ### Git and local servers
 
 DevRelay shows the selected project's Git branch and change count, along with listening servers on your computer. Click a web server to open it in your browser.
@@ -65,9 +93,10 @@ The server list is machine-wide: it does not imply that every listed server belo
 | `Ctrl + Enter` | Launch from anywhere in the panel |
 | `Ctrl + N` | Add a project |
 | `Ctrl + F` | Focus project search |
+| `Ctrl + ,` | Open settings |
 | `Esc` | Clear the search, then hide the panel |
 
-If another application has reserved the default global shortcut, DevRelay attempts `Ctrl + Shift + Space` or `Ctrl + Alt + R`. The active shortcut is displayed in the panel.
+If another application has reserved the default global shortcut, DevRelay attempts `Ctrl + Alt + R`, then `Ctrl + Shift + Space`. The active shortcut is displayed in the panel, and you can choose your own in Settings.
 
 ## Privacy
 
@@ -90,6 +119,10 @@ Set the `DEVRELAY_HOME` environment variable to use a different local configurat
 Start commands run in a terminal with your own Windows user permissions. Only add commands you trust.
 
 DevRelay does not require an account and includes no telemetry.
+
+### Update check
+
+Soon after it starts, and then once a day, DevRelay asks GitHub for the address of the latest release. It sends nothing about you or your projects, but GitHub sees your IP address, as with any web request. It never downloads or installs anything by itself: **Update** opens the release page. Turn off **Check for updates** in Settings to stop this.
 
 ## Build from source
 
@@ -141,11 +174,11 @@ Blood is still pre-alpha. Its ownership checks have known gaps and Windows suppo
 
 | Source | Responsibility |
 | --- | --- |
-| [`src/*.blood`](src/) | Project configuration, data types, search, Git parsing, and animation springs |
+| [`src/*.blood`](src/) | Project configuration, data types, search, Git parsing, version comparison, and animation springs |
 | [`src/native/window.cpp`](src/native/window.cpp) | Direct2D layout, rendering, and input |
 | [`src/native/glass.cpp`](src/native/glass.cpp) | Adaptive glass and shadow |
 | [`src/native/access.cpp`](src/native/access.cpp) | Screen reader support through Windows UI Automation |
-| [`src/native/platform.cpp`](src/native/platform.cpp) | Files, process launching, Git, and local servers |
+| [`src/native/platform.cpp`](src/native/platform.cpp) | Files, process launching, Git, local servers, Windows integration, and the update check |
 
 The `desktop/` folder and `scripts/launch.ps1` are remnants of an early prototype and are not part of the native application build.
 
@@ -154,7 +187,7 @@ The `desktop/` folder and `scripts/launch.ps1` are remnants of an early prototyp
 - Windows x64 only.
 - The release is not code-signed.
 - Tested on one PC; multi-monitor setups, high-contrast mode, and additional display scales need more testing.
-- Automatic startup with Windows and user-configurable keyboard shortcuts are not available yet.
+- Updates are downloaded and installed by hand.
 - Future Blood compiler releases may require source or build changes.
 
 ## Contributing

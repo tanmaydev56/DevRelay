@@ -1,0 +1,44 @@
+namespace devrelay
+
+/// Reads "1.2.3" from `at` to the end. `.None` for anything else, such as a test release.
+priv fn version_at(s: [u8], at: u64) -> Option<(u64, u64, u64)> {
+    let parts: [u64; 3] = [0, 0, 0]
+    let part: u64 = 0
+    let digits: u64 = 0
+    for i in at..s.len() {
+        let c = s[i]
+        if c >= 48 && c <= 57 {
+            if digits == 6 { return .None }
+            parts[part] = parts[part] * 10 + (c - 48).to_u64()
+            digits = digits + 1
+        } else if c == 46 && digits > 0 && part < 2 {
+            part = part + 1
+            digits = 0
+        } else {
+            return .None
+        }
+    }
+    if part == 2 && digits > 0 { .Some((parts[0], parts[1], parts[2])) } else { .None }
+}
+
+/// Where the version starts in a release address that ends in "/tag/v1.2.3". 0 when it is not newer than `current`.
+fn newer_version_at(address: [u8], current: [u8]) -> i32 {
+    let at: u64 = 0
+    for i in 0..address.len() {
+        if address[i] == 47 { at = i + 1 }
+    }
+    if at == 0 || at >= address.len() || address[at] != 118 { return 0 }
+    at = at + 1
+    if version_at(address, at) is .Some(new) {
+        if version_at(current, 0) is .Some(old) {
+            let newer = new.0 > old.0 || (new.0 == old.0 && (new.1 > old.1 || (new.1 == old.1 && new.2 > old.2)))
+            if newer { return at.to_i32() }
+        }
+    }
+    0
+}
+
+@export("relay_update_newer")
+pub fn relay_update_newer(address: [u8], current: [u8]) -> i32 {
+    newer_version_at(address, current)
+}
